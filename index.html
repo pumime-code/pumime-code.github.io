@@ -35,6 +35,13 @@ h1{height:56px;font:400 40px/84px Borel,"Snell Roundhand","Segoe Script",cursive
 .back{transform:rotateX(180deg) translateZ(4px)}
 .disc i{background:#231d9a}
 .disc i:nth-of-type(1){transform:translateZ(-3px)}.disc i:nth-of-type(2){transform:translateZ(-1.5px)}.disc i:nth-of-type(4){transform:translateZ(1.5px)}.disc i:nth-of-type(5){transform:translateZ(3px)}
+.me{position:relative}
+#die{position:absolute;z-index:6;left:calc(50% + 88px);top:64px;width:54px;height:54px;padding:0;border:0;background:none;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#die.held{cursor:grabbing}
+.cube,.cube>*{position:absolute;inset:0;width:100%;height:100%;display:block}
+.cube{transform-style:preserve-3d}
+.cube>*{backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.cube i{background:#141018;border-radius:9px}
 #side{position:absolute;left:50%;top:-42px;padding:0 12px;border:2px solid var(--ink);border-radius:99px;background:#fff;translate:-50% 0;font-size:20px;line-height:1.4;opacity:0;transition:opacity .15s;pointer-events:none}
 #side.on{opacity:1}
 #side.low{top:auto;bottom:-42px}
@@ -58,6 +65,7 @@ h1{height:56px;font:400 40px/84px Borel,"Snell Roundhand","Segoe Script",cursive
     </span>
     <b id="side" aria-hidden="true"></b>
   </a>
+  <button id="die" type="button" aria-label="サイコロを振る"><span class="shade"></span><span class="cube"></span></button>
   <h1>one_wan</h1>
   <p>ポーカーとボードゲーム</p>
   <p><span>底が浅い人間の為、</span><span>底が深い人間にあこがれています。</span></p>
@@ -125,7 +133,7 @@ h1{height:56px;font:400 40px/84px Borel,"Snell Roundhand","Segoe Script",cursive
   // x,y=画面上の位置 z=手前への高さ a=表裏の回転 c=面の向き
   let mode='home',x=0,y=0,z=0,vx=0,vy=0,vz=0,a=0,va=0,c=0,vc=0,wob=0,goal=0,t0=0,from,last=0,raf=0,grab=null,block=false,flip=true;
   const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
-  const home=()=>{const p=coin.parentElement,r=p.getBoundingClientRect();return[r.left+coin.offsetLeft-p.offsetLeft,r.top+coin.offsetTop-p.offsetTop]};
+  const home=()=>{const p=coin.parentElement,r=p.getBoundingClientRect();return[r.left+coin.offsetLeft,r.top+coin.offsetTop]};
   // コインが動ける範囲（元の位置からのずれで表す）
   const box=()=>{
     const[l,t]=home(),W=document.documentElement.clientWidth,H=innerHeight,m=W<600?22:40;
@@ -235,6 +243,155 @@ h1{height:56px;font:400 40px/84px Borel,"Snell Roundhand","Segoe Script",cursive
   coin.addEventListener('dragstart',e=>e.preventDefault());
   // 開いたときに一度だけその場で回り、コインだと伝える
   if(!calm)setTimeout(()=>{if(mode==='home'&&!grab)disc.animate([{transform:'scale(1) perspective(700px) rotateX(0)'},{transform:'scale(1.3) perspective(700px) rotateX(360deg)',offset:.5},{transform:'scale(1) perspective(700px) rotateX(720deg)'}],{duration:900,easing:'ease-in-out'})},700);
+})();
+</script>
+<script>
+// サイコロ。重さのある立方体として、テーブル（奥の面）と枠の壁に当てて転がす
+(()=>{
+  const die=document.getElementById('die'),cube=die.querySelector('.cube'),shade=die.querySelector('.shade');
+  /*SIM*/
+  const A=27,G=2600,I=4*A*A/6,STEP=1/600;            // A=一辺の半分
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const mul=(M,v)=>[dot(M[0],v),dot(M[1],v),dot(M[2],v)];
+  const turn=(M,w)=>{                                  // Mを軸wのまわりに|w|だけ回す
+    const t=Math.hypot(...w);if(t<1e-9)return M;
+    const[x,y,z]=w.map(n=>n/t),c=Math.cos(t),s=Math.sin(t),k=1-c;
+    const Q=[[c+x*x*k,x*y*k-z*s,x*z*k+y*s],[y*x*k+z*s,c+y*y*k,y*z*k-x*s],[z*x*k-y*s,z*y*k+x*s,c+z*z*k]];
+    const R=Q.map(q=>[0,1,2].map(j=>q[0]*M[0][j]+q[1]*M[1][j]+q[2]*M[2][j]));
+    // 誤差がたまらないよう直交に戻す
+    const n=v=>{const l=Math.hypot(...v);return v.map(e=>e/l)};
+    const a=n(R[0]),d=dot(a,R[1]),b=n(R[1].map((e,i)=>e-d*a[i]));
+    return[a,b,cross(a,b)];
+  };
+  const CORNERS=[-A,A].flatMap(x=>[-A,A].flatMap(y=>[-A,A].map(z=>[x,y,z])));
+  const FACES=[[1,[0,0,1]],[6,[0,0,-1]],[2,[0,1,0]],[5,[0,-1,0]],[3,[1,0,0]],[4,[-1,0,0]]];
+  let p=[0,0,A],v=[0,0,0],w=[0,0,0],R=turn([[1,0,0],[0,1,0],[0,0,1]],[0,0,.35]);
+  const top=()=>FACES.map(([n,f])=>[n,f,mul(R,f)]).sort((a,b)=>b[2][2]-a[2][2])[0];
+  const step=(h,b)=>{
+    v[2]-=G*h;
+    for(let i=0;i<3;i++)p[i]+=v[i]*h;
+    R=turn(R,w.map(e=>e*h));
+    const rs=CORNERS.map(c=>mul(R,c));
+    const planes=[[[0,0,1],0,.38,.45],[[1,0,0],b.l,.5,.15],[[-1,0,0],-b.r,.5,.15],[[0,1,0],b.t,.5,.15],[[0,-1,0],-b.b,.5,.15]];
+    let touch=false;
+    for(const[n,d,e,mu]of planes){
+      let deep=0;
+      const hit=rs.filter(r=>{const g=dot(n,p)+dot(n,r)-d;deep=Math.min(deep,g);return g<0});
+      if(!hit.length)continue;
+      if(n[2])touch=true;
+      for(let it=0;it<4;it++)for(const r of hit){
+        const u=cross(w,r).map((q,i)=>q+v[i]),un=dot(u,n);
+        if(un>=0)continue;
+        const push=(dir,j)=>{const k=cross(r,dir);for(let i=0;i<3;i++){v[i]+=dir[i]*j;w[i]+=k[i]*j/I}};
+        const rn=cross(r,n),j=-(1+(un<-130?e:0))*un/(1+dot(rn,rn)/I);
+        const ut=u.map((q,i)=>q-un*n[i]),l=Math.hypot(...ut);
+        push(n,j);
+        if(l>.01){const t=ut.map(q=>-q/l),rt=cross(r,t);push(t,Math.min(mu*j,l/(1+dot(rt,rt)/I)))}
+      }
+      for(let i=0;i<3;i++)p[i]-=n[i]*deep*.4;
+    }
+    const f=Math.exp(-(touch?2.2:.2)*h),s=touch?Math.exp(-1.2*h):1;
+    w=w.map(e=>e*f);v[0]*=s;v[1]*=s;
+  };
+  const launch=(ux,uy,up)=>{
+    v=[ux,uy,up];
+    const r=()=>(Math.random()-.5)*16;
+    w=[-uy/A*.7+r(),ux/A*.7+r(),r()];
+    const l=Math.hypot(...w);if(l>34)w=w.map(e=>e*34/l);
+  };
+  const still=()=>Math.hypot(...v)<14&&Math.hypot(...w)<.6&&top()[2][2]>.995;
+  /*END*/
+
+  const EYE=900,YAW=.35,clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+  const PIPS={1:[[50,50]],2:[[28,28],[72,72]],3:[[26,26],[50,50],[74,74]],4:[[28,28],[72,28],[28,72],[72,72]],5:[[27,27],[73,27],[50,50],[27,73],[73,73]],6:[[29,24],[29,50],[29,76],[71,24],[71,50],[71,76]]};
+  const POSE={1:'',6:'rotateY(180deg)',2:'rotateX(-90deg)',5:'rotateX(90deg)',3:'rotateY(90deg)',4:'rotateY(-90deg)'};
+  cube.innerHTML=FACES.map(([n])=>`<i style="transform:${POSE[n]} translateZ(${A-1.5}px)"></i><svg viewBox="0 0 100 100" style="transform:${POSE[n]} translateZ(${A}px)"><rect x="2" y="2" width="96" height="96" rx="15" fill="#fff" stroke="#141018" stroke-width="4"/>${PIPS[n].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="${n===1?17:9.5}" fill="${n===1?'#d1202f':'#141018'}"/>`).join('')}</svg>`).join('');
+  const rects=[...cube.querySelectorAll('rect')];
+  let mode='home',t0=0,from,last=0,rest=0,raf=0,grab=null;
+  // 元の場所の中心（画面上の位置）
+  const home=()=>{const r=die.parentElement.getBoundingClientRect();return[r.left+die.offsetLeft+A,r.top+die.offsetTop+A]};
+  const box=()=>{const W=document.documentElement.clientWidth,m=W<600?20:36;return{l:m,r:W-m,t:m,b:innerHeight-m}};
+  const show=()=>{
+    const[hx,hy]=home(),z=Math.max(0,p[2]-A),s=EYE/(EYE-z),W=document.documentElement.clientWidth;
+    if(mode==='home'){p[0]=hx;p[1]=hy}
+    const px=(p[0]-W/2)*(s-1)*.5,py=(p[1]-innerHeight/2)*(s-1)*.5;
+    die.style.translate=(p[0]-hx).toFixed(1)+'px '+(p[1]-hy).toFixed(1)+'px';
+    const m=[0,1,2].map(c=>[R[0][c],R[1][c],R[2][c],0].map(e=>e.toFixed(4)).join()).join();
+    cube.style.transform=`translate(${px.toFixed(1)}px,${py.toFixed(1)}px) scale(${s.toFixed(3)}) perspective(420px) rotateX(24deg) matrix3d(${m},0,0,0,1)`;
+    // 上を向いた面ほど明るく
+    FACES.forEach(([,f],i)=>{const n=mul(R,f),l=clamp(n[2]*.75-n[0]*.18-n[1]*.12+.25,0,1);rects[i].setAttribute('fill',`hsl(246 ${Math.round(34*(1-l))}% ${Math.round(74+26*l)}%)`)});
+    shade.style.transform=`translate(${(4+z*.1).toFixed(1)}px,${(7+z*.16).toFixed(1)}px) scale(${(1+z/600).toFixed(3)})`;
+    shade.style.opacity=clamp(.5-z/700,.12,.5).toFixed(2);
+  };
+  const go=()=>{if(!raf){last=performance.now();raf=requestAnimationFrame(tick)}};
+  const roll=(ux,uy,up)=>{launch(ux,uy,up);mode='roll';rest=0;t0=performance.now();go()};
+  const spin=()=>{const a=Math.random()*Math.PI*2,s=350+Math.random()*350;roll(Math.cos(a)*s,Math.sin(a)*s,900)};
+  const tick=now=>{
+    raf=0;
+    const dt=Math.min(.034,(now-last)/1000);last=now;
+    const b=box();
+    if(mode==='roll'){
+      for(let t=dt;t>0;t-=STEP)step(Math.min(t,STEP),b);
+      rest=still()?rest+dt:0;
+      if(rest>.08||now-t0>6000){
+        const u=top()[2],ax=cross(u,[0,0,1]),l=Math.hypot(...ax);
+        from={R,z:p[2],ax:l>1e-6?ax.map(e=>e/l*Math.acos(clamp(u[2],-1,1))):[0,0,0]};
+        mode='set';t0=now;
+      }
+    }else if(mode==='set'){
+      const k=Math.min(1,(now-t0)/120);
+      R=turn(from.R,from.ax.map(e=>e*k));p[2]=from.z+(A-from.z)*k;
+      if(k===1){mode='rest';t0=now;die.setAttribute('aria-label','サイコロを振る（いまの目は'+top()[0]+'）')}
+    }else if(mode==='rest'){
+      p[0]=clamp(p[0],b.l+A,b.r-A);p[1]=clamp(p[1],b.t+A,b.b-A);
+      if(now-t0>2200){
+        // 出た目のまま、向きだけそろえて戻る
+        const s=[0,1,2].map(j=>[R[0][j],R[1][j],R[2][j]]).find(c=>Math.abs(c[2])<.5),q=Math.PI/2;
+        let d=(YAW-Math.atan2(s[1],s[0]))%q;if(d>q/2)d-=q;if(d<-q/2)d+=q;
+        const[hx,hy]=home();
+        from={R,d,x:p[0]-hx,y:p[1]-hy};mode='back';t0=now;
+      }
+    }else if(mode==='back'){
+      const k=Math.min(1,(now-t0)/650),e=k<.5?4*k**3:1-(2-2*k)**3/2,[hx,hy]=home();
+      p=[hx+from.x*(1-e),hy+from.y*(1-e),A+Math.sin(Math.PI*k)*90];
+      R=turn(from.R,[0,0,from.d*e]);
+      if(k===1){p[2]=A;mode='home'}
+    }
+    show();
+    if(mode!=='home'&&mode!=='held')go();
+  };
+  die.addEventListener('pointerdown',e=>{
+    if(e.button||grab)return;
+    if(mode==='home')[p[0],p[1]]=home();
+    grab={id:e.pointerId,px:e.clientX,py:e.clientY,x:p[0],y:p[1],moved:false,log:[]};
+    die.setPointerCapture(e.pointerId);mode='held';
+  });
+  die.addEventListener('pointermove',e=>{
+    if(!grab||e.pointerId!==grab.id)return;
+    const dx=e.clientX-grab.px,dy=e.clientY-grab.py;
+    if(!grab.moved&&Math.hypot(dx,dy)<8)return;
+    grab.moved=true;die.classList.add('held');
+    const b=box(),k=A*1.5;
+    p=[clamp(grab.x+dx,b.l+k,b.r-k),clamp(grab.y+dy,b.t+k,b.b-k),p[2]+(A+60-p[2])*.4];
+    grab.log.push([performance.now(),e.clientX,e.clientY]);if(grab.log.length>12)grab.log.shift();
+    show();
+  });
+  const release=e=>{
+    if(!grab||e.pointerId!==grab.id)return;
+    const g=grab,now=performance.now();grab=null;die.classList.remove('held');
+    if(!g.moved)return spin();
+    const o=g.log.find(q=>now-q[0]<100),s=o?Math.max(.016,(now-o[0])/1000):1;
+    const ux=o?(e.clientX-o[1])/s:0,uy=o?(e.clientY-o[2])/s:0,l=Math.hypot(ux,uy);
+    // 強く弾くほど勢いよく転がる。そっと離したときはその場に落とす
+    if(l<150){v=[0,0,0];w=[0,0,0];mode='roll';rest=0;t0=now;go()}
+    else{const k=Math.min(.7,1300/l);roll(ux*k,uy*k,clamp(250+l*.2,250,750))}
+  };
+  die.addEventListener('pointerup',release);
+  die.addEventListener('pointercancel',release);
+  die.addEventListener('click',e=>{if(!e.detail&&mode!=='held')spin()});
+  addEventListener('resize',()=>{if(mode==='home')show()});
+  show();
 })();
 </script>
 </body>
